@@ -82,6 +82,15 @@ class AndroidBluetoothConnector(
         }
     }.getOrDefault(true)
 
+    fun connectVoice(id: String) {
+        val target = device(id) ?: return
+        val proxy = headset ?: return
+        runCatching {
+            if (proxy.getConnectionState(target) == BluetoothProfile.STATE_DISCONNECTED)
+                proxy.javaClass.getMethod("connect", BluetoothDevice::class.java).invoke(proxy, target)
+        }
+    }
+
     fun disconnect(id: String): Boolean {
         val target = device(id) ?: return false
         var accepted = false

@@ -26,4 +26,13 @@ int main() {
     CHECK(p.begin(false) == Action::connect)
     p.stop();
     CHECK(!p.connecting)
+    using namespace intent;
+    CHECK(refuse(manual,0,true,false,false))
+    CHECK(refuse(media,call,false,false,false))
+    CHECK(refuse(background,0,false,true,false))
+    CHECK(refuse(unlock,0,false,false,true))
+    CHECK(refuse(notification,0,false,true,false))
+    CHECK(!refuse(call,manual,false,true,true))
+    CHECK(!refuse(manual,media,false,true,true))
+    CHECK(!refuse(unlock,0,false,false,false))
 }

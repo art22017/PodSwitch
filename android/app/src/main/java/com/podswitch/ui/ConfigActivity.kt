@@ -22,6 +22,9 @@ class ConfigActivity : ComponentActivity() {
     private var config by mutableStateOf<Config?>(null)
     private var title by mutableStateOf("AirPods Pro")
     private var status by mutableStateOf("")
+    private var guard by mutableStateOf(true)
+    private var warm by mutableStateOf(true)
+    private var ears by mutableStateOf(false)
     private var ready by mutableStateOf(false)
     private var connected by mutableStateOf(false)
     private var notifications by mutableStateOf(false)
@@ -42,6 +45,8 @@ class ConfigActivity : ComponentActivity() {
             PodSwitchTheme {
                 val running by SwitchService.running.collectAsState()
                 val message by SwitchService.message.collectAsState()
+                val worn by Peer.wearing.collectAsState()
+                val guardInfo by SpeakerGuard.info.collectAsState()
                 config?.let { current ->
                     ConfigScreen(
                         current, title, if (ready && !connected) message ?: status else status,
@@ -61,6 +66,11 @@ class ConfigActivity : ComponentActivity() {
                         onEnable = { store.setEnabled(it); refresh() },
                         onMode = { store.setMode(it); refresh() },
                         onCategory = { category, value -> store.setCategoryEnabled(category, value); refresh() },
+                        worn = worn, guard = guard, warm = warm, ears = ears, guardInfo = guardInfo,
+                        onFeature = { key, value ->
+                            store.prefs.edit().putBoolean(key, value).apply()
+                            refresh()
+                        },
                         onDetails = ::details,
                     )
                 }
@@ -124,6 +134,9 @@ class ConfigActivity : ComponentActivity() {
                 }
             }
         }
+        guard = store.prefs.getBoolean("guard", true)
+        warm = store.prefs.getBoolean("warm", true)
+        ears = store.prefs.getBoolean("ears", false)
         config = store.currentConfig()
         SwitchService.sync(this, store)
     }

@@ -42,6 +42,8 @@ private fun Buds() {
 fun ConfigScreen(
     config: Config, title: String, status: String, running: Boolean, ready: Boolean, connected: Boolean,
     notifications: Boolean, onConnect: () -> Unit, onEnable: (Boolean) -> Unit,
+    worn: Boolean?, guard: Boolean, warm: Boolean, ears: Boolean, guardInfo: String,
+    onFeature: (String, Boolean) -> Unit,
     onMode: (Mode) -> Unit, onCategory: (Category, Boolean) -> Unit, onDetails: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -82,6 +84,27 @@ fun ConfigScreen(
         if (config.enabled && !running) Text("Service stopped", color = colors.error)
         if (!notifications && config.mode == Mode.ASK)
             TextButton(onClick = onDetails) { Text("Allow switch notifications") }
+        Surface(Modifier.fillMaxWidth().padding(top = 12.dp), shape = RoundedCornerShape(20.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 3.dp)) {
+                Toggle("Mute speaker media", guard, { onFeature("guard", it) }, config.enabled)
+                if (config.enabled && guard && guardInfo.isNotEmpty())
+                    Text(guardInfo, Modifier.padding(bottom = 10.dp), color = colors.onSurfaceVariant, fontSize = 13.sp)
+                HorizontalDivider(thickness = 0.5.dp)
+                Toggle("Connect on unlock", warm, { onFeature("warm", it) }, config.enabled && config.mode == Mode.STEAL)
+                if (title.startsWith("AirPods Pro", true)) {
+                    HorizontalDivider(thickness = 0.5.dp)
+                    Toggle("Pause on removal", ears, { onFeature("ears", it) }, config.enabled)
+                    val hint = when {
+                        !ears -> "Experimental. Nearby AirPods can affect detection."
+                        worn == true -> "In ear · estimated from nearby AirPods"
+                        worn == false -> "Out of ear · estimated from nearby AirPods"
+                        else -> "Waiting for a nearby AirPods signal"
+                    }
+                    Text(hint,
+                        Modifier.padding(bottom = 10.dp), color = colors.onSurfaceVariant, fontSize = 13.sp)
+                }
+            }
+        }
         Text("Connect for", Modifier.align(Alignment.Start).padding(start = 15.dp, top = 20.dp, bottom = 6.dp),
             color = colors.onSurfaceVariant, fontSize = 14.sp)
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) {

@@ -48,3 +48,26 @@ struct Policy {
         stop();
     }
 };
+
+// Requests are ordered independently of the wire values.
+namespace intent {
+constexpr int media=1, manual=4, call=5, unlock=8, background=9, notification=10,
+    giveBack=11, ownerReleased=12, earsOut=13;
+constexpr int rank(int type) {
+    switch (type) {
+        case call: return 6;
+        case manual: return 5;
+        case media: return 4;
+        case background: return 3;
+        case notification: return 2;
+        case unlock: return 1;
+        default: return 0;
+    }
+}
+constexpr bool refuse(int incoming, int pending, bool calling, bool playing, bool recent) {
+    if (calling || !rank(incoming)) return true;
+    if (rank(pending)>rank(incoming)) return true;
+    if (incoming==unlock && recent) return true;
+    return playing && rank(incoming)<rank(media);
+}
+}

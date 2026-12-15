@@ -4,12 +4,15 @@
 #include "panel.h"
 #include <shellapi.h>
 #include <thread>
+#include <wtsapi32.h>
+#include <winrt/Windows.Media.Control.h>
+#include "speakers.h"
 
 namespace {
 constexpr wchar_t ClassName[]=L"PodSwitch.A2DP";
 constexpr wchar_t Settings[]=L"Software\\PodSwitch";
 constexpr wchar_t Run[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-enum Timer { StopAudio=1, Refresh, WaitPeer, StopRadio, Verify, Release, CheckProfiles, Resume };
+enum Timer { StopAudio=1, Refresh, WaitPeer, StopRadio, Verify, Release, CheckProfiles, Resume, CallEnd, Unlock };
 const UINT taskbar=RegisterWindowMessage(L"TaskbarCreated");
 
 DWORD read(LPCWSTR key, DWORD fallback) {
@@ -31,13 +34,43 @@ bool autostart(bool on) {
         static_cast<DWORD>((cmd.size()+1)*sizeof(wchar_t)))==ERROR_SUCCESS;
 }
 
+// A pause command is idempotent. Never send a play/pause toggle.
+winrt::fire_and_forget pausePlayer() {
+    using namespace winrt::Windows::Media::Control;
+    try {
+        auto manager=co_await GlobalSystemMediaTransportControlsSessionManager::RequestAsync();
+        auto session=manager.GetCurrentSession();
+        if (session && session.GetPlaybackInfo().PlaybackStatus()==
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+            co_await session.TryPauseAsync();
+    } catch (...) {}
+}
+
+bool recentInput(DWORD window=12000) {
+    LASTINPUTINFO info{sizeof(info)};
+    return GetLastInputInfo(&info) && GetTickCount()-info.dwTime<window;
+}
+
 struct App {
     HWND hwnd{};
     Panel panel;
     ComPtr<IMMDeviceEnumerator> devices;
     Target target;
     Policy policy{read(L"Enabled",1)!=0,read(L"Ask",0)!=0};
-    Monitor monitor;
+    Monitor monitor, microphone;
+    SpeakerGuard speakers;
+    bool protectedOutput=false, locked=false, borrowed=false, returning=false;
+    int reason=0, releasingFor=0;
+    ULONGLONG lastUnlock=0, lentUntil=0;
+    void guard() {
+        protectedOutput=speakers.attach(devices.Get(),hwnd,panel.guard);
+    }
+    void attachInput() {
+        ComPtr<IMMDevice> device;
+        devices->GetDefaultAudioEndpoint(eCapture,eCommunications,&device);
+        microphone.attach(device.Get());
+    }
+    bool micBusy() const { return microphone.active(true); }
     radio::Link link;
     NOTIFYICONDATA icon{sizeof(icon)};
     bool startup=read(L"Startup",1)!=0, radioOK=false;
@@ -54,6 +87,7 @@ struct App {
         RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
     }
     LPCWSTR status() const {
+        if (panel.guard && !protectedOutput) return L"Check speaker mute";
         if (!error.empty()) return error.c_str();
         if (policy.connecting) return L"Connecting…";
         if (target.id.empty()) return L"Check Bluetooth pairing";
@@ -88,6 +122,9 @@ struct App {
     void listen() {
         if (!policy.enabled) {
             release=0;
+            borrowed=returning=false;
+            lentUntil=0;
+            microphone.detach();
             KillTimer(hwnd,CheckProfiles);
             KillTimer(hwnd,Release);
             monitor.detach();
@@ -95,6 +132,7 @@ struct App {
             radioOK=false;
         } else {
             monitor.attach(currentOutput(devices.Get()).Get());
+            attachInput();
             radioOK=link.start(hwnd,target.address,dir+L"\\pair.key");
         }
         update();
@@ -110,6 +148,11 @@ struct App {
         std::wifstream(dir+L"\\last") >> last;
         monitor.events->window=hwnd;
         devices->RegisterEndpointNotificationCallback(monitor.events.Get());
+        microphone.events->window=hwnd;
+        WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION);
+        panel.guard=read(L"Guard",1)!=0;
+        panel.warm=read(L"Warm",1)!=0;
+        guard();
         panel.layout(hwnd);
         tray();
         if (!autostart(startup)) error=L"Could not update login settings";
@@ -118,6 +161,10 @@ struct App {
         return true;
     }
     void close() {
+        WTSUnRegisterSessionNotification(hwnd);
+        speakers.stop();
+        microphone.events->window=nullptr;
+        microphone.detach();
         monitor.events->window=nullptr;
         devices->UnregisterEndpointNotificationCallback(monitor.events.Get());
         monitor.detach();
@@ -131,6 +178,7 @@ struct App {
         if (request) link.silence();
         request=0;
         policy.connecting=false;
+        reason=0;
         error=problem;
         update();
     }
@@ -183,44 +231,62 @@ struct App {
         runDriver(true);
         SetTimer(hwnd,Verify,4800,nullptr);
     }
-    void act(Action action) {
+    void act(Action action,int kind=0) {
         if (action==Action::none) return;
         error.clear();
         if (action==Action::prompt) ask();
         else {
+            reason=kind ? kind : micBusy() ? intent::call :
+                policy.manual ? intent::manual : !locked && recentInput() ? intent::media : intent::background;
+            if (reason==intent::call) callHandled=true;
+            lentUntil=0;
             attempts=0;
             if (target.connected) route();
             else if (radioOK && !target.id.empty() &&
-                     link.send(policy.manual ? radio::manual : radio::take,request=radio::now())) {
+                     link.send(static_cast<uint8_t>(reason),request=radio::now())) {
                 KillTimer(hwnd,StopRadio);
                 SetTimer(hwnd,WaitPeer,3400,nullptr);
-            } else attempt();
+            } else if (reason==intent::unlock) finish();
+            else attempt();
         }
         update();
     }
-    bool micBusy() {
-        ComPtr<IMMDevice> mic;
-        if (FAILED(devices->GetDefaultAudioEndpoint(eCapture,eCommunications,&mic))) return false;
-        Monitor input;
-        input.attach(mic.Get());
-        bool busy=input.active();
-        input.detach();
-        return busy;
+    void startRelease(int kind,int64_t stamp) {
+        clearAsk();
+        suppressUntil=GetTickCount64()+4500;
+        releasingFor=kind;
+        release=stamp;
+        if (!target.connected && !target.headset) return doneRelease();
+        if (panel.guard && !speakers.enforce(true)) return doneRelease();
+        if (target.active && monitor.active()) pausePlayer();
+        releasePass=0;
+        runDriver(false);
+        SetTimer(hwnd,CheckProfiles,420,nullptr);
+        SetTimer(hwnd,Release,3100,nullptr);
     }
     void doneRelease() {
         if (!release) return;
         KillTimer(hwnd,Release);
         KillTimer(hwnd,CheckProfiles);
-        send((target.connected || target.headset)?radio::busy:radio::released,release);
+        const bool free=!target.connected && !target.headset;
+        if (returning) {
+            if (free) send(intent::giveBack,radio::now());
+            returning=false;
+        } else if (free && releasingFor==intent::call) {
+            lentUntil=GetTickCount64()+4*60*60*1000;
+            send(intent::ownerReleased,release);
+        } else send(free?radio::released:radio::busy,release);
+        releasingFor=0;
         release=0;
         update();
     }
     void receive(UINT command,int64_t stamp) {
-        if (!policy.enabled || !radioOK || command<1 || command>radio::pong) return;
+        if (!policy.enabled || !radioOK || command<1 || command>intent::earsOut) return;
         if (stamp<radio::now()-15000 || stamp>radio::now()+15000) return;
-        if (command==radio::released || command==radio::busy) {
+        if (command==radio::released || command==intent::ownerReleased || command==radio::busy) {
             if (!request || request!=stamp) return;
-            if (command==radio::released) attempt();
+            if (command==intent::ownerReleased && reason==intent::call) borrowed=true;
+            if (command!=radio::busy) attempt();
             else finish(L"Phone busy");
             return;
         }
@@ -232,33 +298,58 @@ struct App {
             return;
         }
         if (release) return;
-        if (request) finish(); // phone wins simultaneous requests
-        if (policy.connecting || ((target.connected || target.headset) && micBusy())) {
-            send(radio::busy,stamp);
+        if (command==intent::giveBack) {
+            if (lentUntil>GetTickCount64() && !policy.connecting && !target.connected && !micBusy()) {
+                lentUntil=0;
+                policy.begin(true);
+                attempts=0;
+                attempt();
+            }
             return;
         }
-        clearAsk();
-        suppressUntil=GetTickCount64()+3000;
-        release=stamp;
-        if (!target.connected && !target.headset) return doneRelease();
-        releasePass=0;
-        runDriver(false);
-        SetTimer(hwnd,CheckProfiles,420,nullptr);
-        SetTimer(hwnd,Release,3100,nullptr);
+        if (command==intent::earsOut) {
+            if (target.active && !micBusy() && monitor.active()) pausePlayer();
+            return;
+        }
+        if (intent::refuse(command,reason,micBusy(),monitor.active(),!locked && recentInput(30000)) ||
+            (policy.connecting && !request)) {
+            if (!request) send(radio::busy,stamp);
+            return;
+        }
+        if (request) finish();
+        borrowed=false;
+        if (!target.connected && !target.headset) {
+            send(radio::released,stamp);
+            return;
+        }
+        startRelease(command,stamp);
     }
+    bool callHandled=false;
     void evaluate() {
         if (!policy.enabled) return;
+        const bool calling=micBusy();
+        if (!calling) callHandled=false;
+        if (calling) KillTimer(hwnd,CallEnd);
+        else if (borrowed) SetTimer(hwnd,CallEnd,1200,nullptr);
         if (monitor.active()) {
+            if (panel.guard) protectedOutput=speakers.enforce(true);
+            if (reason==intent::unlock && request) finish();
+            if (calling && !release && !target.active && !policy.ask && !policy.connecting &&
+                !policy.pending && policy.playing && !callHandled) {
+                act(policy.begin(true),intent::call);
+            }
             KillTimer(hwnd,StopAudio);
             if (GetTickCount64()<suppressUntil || release) policy.playing=true;
             else act(policy.start(target.active));
         } else if (policy.playing) SetTimer(hwnd,StopAudio,450,nullptr);
     }
     void refresh() {
+        guard();
         auto previous=target.address;
         target.find(devices.Get(),dir);
         if (policy.enabled) {
             monitor.attach(currentOutput(devices.Get()).Get());
+            attachInput();
             if (target.address!=previous || (!radioOK && !target.id.empty())) listen();
         }
         if (release && !target.connected && !target.headset)
@@ -280,7 +371,27 @@ struct App {
             }
             break;
         case Refresh: refresh(); break;
-        case WaitPeer: if (request) attempt(); break;
+        case WaitPeer:
+            if (request && reason==intent::unlock) finish();
+            else if (request) attempt();
+            break;
+        case Unlock:
+            if (policy.enabled && panel.warm && !policy.ask && !locked && !target.connected &&
+                !policy.connecting && !release && !micBusy() && !monitor.active() &&
+                (!lastUnlock || GetTickCount64()-lastUnlock>60000)) {
+                lastUnlock=GetTickCount64();
+                act(policy.begin(true),intent::unlock);
+            }
+            break;
+        case CallEnd:
+            if (borrowed && !micBusy()) {
+                borrowed=false;
+                if (!release && target.connected && !monitor.active()) {
+                    returning=true;
+                    startRelease(intent::giveBack,radio::now());
+                }
+            }
+            break;
         case Verify: if (!request) attempt(); break;
         case StopRadio: link.silence(); break;
         case CheckProfiles:
@@ -316,6 +427,15 @@ struct App {
             policy.ask=id==Ask;
             save(L"Ask",policy.ask);
             break;
+        case Guard:
+            panel.guard=!panel.guard;
+            save(L"Guard",panel.guard);
+            guard();
+            break;
+        case Warm:
+            panel.warm=!panel.warm;
+            save(L"Warm",panel.warm);
+            break;
         case Startup:
             if (autostart(!startup)) { startup=!startup; save(L"Startup",startup); error.clear(); }
             else error=L"Could not update login settings";
@@ -329,6 +449,7 @@ struct App {
         AppendMenu(menu,MF_STRING,100,L"Open PodSwitch");
         AppendMenu(menu,MF_STRING,Connect,L"Connect");
         AppendMenu(menu,MF_STRING|(policy.enabled?MF_CHECKED:0),Enable,L"Auto-switch");
+        AppendMenu(menu,MF_STRING|(panel.guard?MF_CHECKED:0),Guard,L"Mute laptop speakers");
         AppendMenu(menu,MF_SEPARATOR,0,nullptr);
         AppendMenu(menu,MF_STRING,Quit,L"Quit");
         POINT p{};
@@ -345,6 +466,19 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     if (!app) return DefWindowProc(hwnd,msg,w,l);
     if (msg==taskbar) { app->tray(); return 0; }
     switch (msg) {
+    case SpeakerChanged:
+        if (app->panel.guard) {
+            app->protectedOutput=app->speakers.enforce(true);
+            app->update();
+        }
+        return 0;
+    case WM_WTSSESSION_CHANGE:
+        if (w==WTS_SESSION_LOCK) app->locked=true;
+        if (w==WTS_SESSION_UNLOCK) {
+            app->locked=false;
+            SetTimer(hwnd,Unlock,750,nullptr);
+        }
+        return 0;
     case WM_COMMAND: app->click(LOWORD(w)); return 0;
     case WM_DRAWITEM: app->panel.button(*reinterpret_cast<DRAWITEMSTRUCT*>(l),app->policy,app->startup); return TRUE;
     case WM_ERASEBKGND: return 1;
@@ -381,7 +515,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             else app->finish(L"Bluetooth request failed");
         }
         return 0;
-    case SessionsChanged: app->monitor.refresh(); [[fallthrough]];
+    case SessionsChanged: app->monitor.refresh(); app->microphone.refresh(); [[fallthrough]];
     case AudioChanged: app->evaluate(); return 0;
     case OutputChanged: case DeviceChanged: SetTimer(hwnd,Refresh,60,nullptr); return 0;
     }

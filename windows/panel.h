@@ -5,13 +5,13 @@
 #include <dwmapi.h>
 #include <array>
 
-enum Button { Connect=1, Enable, Auto, Ask, Startup, Quit };
+enum Button { Connect=1, Enable, Auto, Ask, Startup, Quit, Guard, Warm };
 struct Panel {
     using Color = Gdiplus::Color;
-    static constexpr int width=368, height=492;
-    std::array<HWND,6> controls{};
+    static constexpr int width=368, height=578;
+    std::array<HWND,8> controls{};
     float scale=1;
-    bool dark=false;
+    bool dark=false, guard=true, warm=true;
     Color paper, card, text, detail, accent, track;
     HWND window{};
     int px(int value) const { return static_cast<int>(value*scale+0.5f); }
@@ -42,8 +42,10 @@ struct Panel {
             {30,231,308,52,L"Auto-switch"},
             {35,289,149,40,L"Automatic"},
             {184,289,149,40,L"Ask first"},
-            {30,362,308,54,L"Start at login"},
-            {59,432,250,40,L"Quit PodSwitch"}
+            {30,453,308,52,L"Start at login"},
+            {59,516,250,38,L"Quit PodSwitch"},
+            {30,355,308,52,L"Mute laptop speakers"},
+            {30,404,308,52,L"Connect on unlock"}
         };
         for (size_t i=0;i<controls.size();i++) {
             auto& item=items[i];
@@ -116,8 +118,8 @@ struct Panel {
         label(g,status,detail,14,10,131,348,24);
         box(g,card,20,224,328,121,19);
         box(g,track,32,286,304,46,8);
-        box(g,card,20,355,328,68,19);
-        label(g,peer,detail,12,4,466,360,22);
+        box(g,card,20,351,328,157,17);
+        label(g,peer,detail,12,4,550,360,22);
         Graphics screen(dc);
         screen.DrawImage(&buffer,0,0,px(width),px(height));
     }
@@ -131,8 +133,8 @@ struct Panel {
         wchar_t title[100]{};
         GetWindowText(d.hwndItem,title,100);
         const bool down=(d.itemState & ODS_SELECTED)!=0;
-        if (id==Enable || id==Startup) {
-            const bool on=id==Enable ? policy.enabled : startup;
+        if (id==Enable || id==Startup || id==Guard || id==Warm) {
+            const bool on=id==Enable ? policy.enabled : id==Guard ? guard : id==Warm ? warm : startup;
             g.Clear(card);
             label(g,title,down?detail:text,15,5,0,245,52,false,true);
             box(g,on?Color(0xff28bb60):track,256,13,46,26,13);

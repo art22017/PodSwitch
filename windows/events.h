@@ -19,7 +19,8 @@ public:
         return S_OK;
     }
     STDMETHOD(OnDefaultDeviceChanged)(EDataFlow flow, ERole role, LPCWSTR) override {
-        return flow == eRender && role == eMultimedia ? send(OutputChanged) : S_OK;
+        return ((flow == eRender && role == eMultimedia) || (flow == eCapture && role == eCommunications))
+            ? send(OutputChanged) : S_OK;
     }
     STDMETHOD(OnDeviceStateChanged)(LPCWSTR, DWORD) override { return send(DeviceChanged); }
     STDMETHOD(OnDeviceAdded)(LPCWSTR) override { return send(DeviceChanged); }
@@ -78,10 +79,11 @@ struct Monitor {
         manager->RegisterSessionNotification(events.Get());
         refresh();
     }
-    bool active() const {
+    bool active(bool capture=false) const {
         for (const auto& session : sessions) {
             AudioSessionState state{};
             if (FAILED(session->GetState(&state)) || state != AudioSessionStateActive) continue;
+            if (capture) return true;
             ComPtr<ISimpleAudioVolume> volume;
             BOOL muted = FALSE;
             float level = 1;

@@ -64,7 +64,7 @@ struct Link {
                     if (data.Length()!=23) continue;
                     Packet raw{};
                     DataReader::FromBuffer(data).ReadBytes(raw);
-                    if (raw[0]!='P' || raw[1]!='S' || raw[2]<1 || raw[2]>pong) continue;
+                    if (raw[0]!='P' || raw[1]!='S' || raw[2]<1 || raw[2]>13) continue;
                     Packet check = raw;
                     if (!sign(check,secret,target)) continue;
                     unsigned diff=0;

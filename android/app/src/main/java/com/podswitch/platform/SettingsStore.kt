@@ -11,7 +11,7 @@ class AndroidSettingsStore(context: Context) : SettingsStore {
         enabled = prefs.getBoolean("enabled", false),
         mode = if (prefs.getBoolean("ask", false)) Mode.ASK else Mode.STEAL,
         enabledCategories = Category.entries.filterTo(mutableSetOf()) {
-            prefs.getBoolean(it.name, it == Category.MEDIA)
+            prefs.getBoolean(it.name, it != Category.NOTIFICATION)
         },
         targetDeviceId = prefs.getString("target", null),
     )

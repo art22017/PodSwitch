@@ -12,9 +12,9 @@ class AudioMonitor(context: Context, private val categories: Set<Category>) : Au
     private val audio = context.getSystemService(AudioManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private var listener: ((SwitchEvent) -> Unit)? = null
-    private var playing = false
+    private var playing: Category? = null
     private val stopped = Runnable {
-        playing = false
+        playing = null
         listener?.invoke(SwitchEvent.AudioStopped)
     }
     private val callback = object : AudioManager.AudioPlaybackCallback() {
@@ -38,16 +38,16 @@ class AudioMonitor(context: Context, private val categories: Set<Category>) : Au
         audio.unregisterAudioPlaybackCallback(callback)
         if (Category.CALL in categories) audio.removeOnModeChangedListener(modeChanged)
         handler.removeCallbacks(stopped)
-        playing = false
+        playing = null
     }
 
     private fun evaluate(configs: List<AudioPlaybackConfiguration>) {
         if (listener == null) return
         val call = Category.CALL in categories && when (audio.mode) {
-            AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION -> true
+            AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_RINGTONE -> true
             else -> false
         }
-        val next = if (call) Category.CALL else configs.firstNotNullOfOrNull {
+        val next = if (call) Category.CALL else configs.mapNotNull {
             val category = when (it.audioAttributes.usage) {
                 USAGE_MEDIA, USAGE_GAME, USAGE_UNKNOWN -> Category.MEDIA
                 USAGE_VOICE_COMMUNICATION, USAGE_VOICE_COMMUNICATION_SIGNALLING,
@@ -58,14 +58,18 @@ class AudioMonitor(context: Context, private val categories: Set<Category>) : Au
                 else -> null // Ignore UI taps and other system sounds.
             }
             category?.takeIf(categories::contains)
-        }
+        }.minByOrNull { when (it) {
+            Category.CALL -> 0
+            Category.MEDIA -> 1
+            Category.NOTIFICATION -> 2
+        } }
         if (next != null) {
             handler.removeCallbacks(stopped)
-            if (!playing) {
-                playing = true
+            if (playing != next) {
+                playing = next
                 listener?.invoke(SwitchEvent.AudioStarted(next))
             }
-        } else if (playing && !handler.hasCallbacks(stopped)) {
+        } else if (playing != null && !handler.hasCallbacks(stopped)) {
             handler.postDelayed(stopped, 450)
         }
     }
