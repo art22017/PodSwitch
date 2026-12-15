@@ -1,47 +1,37 @@
 package com.podswitch.core
 
-/** Wires events through [SwitchEngine.decide] to platform actions. */
 class Coordinator(
     private val settings: SettingsStore,
     private val connector: BluetoothConnector,
     private val notifier: NotificationPresenter,
 ) {
-    private var notificationPending: Boolean = false
+    private var pending: Config? = null
 
-    /** Feed one event through the engine and perform the resulting action. */
+    fun reset() {
+        if (pending != null) notifier.clearAsk()
+        pending = null
+    }
+
     fun handle(event: SwitchEvent) {
+        if (event == SwitchEvent.AudioStopped) return reset()
         val config = settings.currentConfig()
-
-        val target = config.targetDeviceId
-        val paired = target != null && connector.isPaired(target)
-        val active = target != null && connector.isActiveOutput(target)
-
-        val status = DeviceStatus(
-            targetPaired = paired,
-            targetActiveOutput = active,
-            notificationPending = notificationPending,
-        )
-
-        when (SwitchEngine.decide(event, config, status)) {
+        if (pending != config) reset()
+        val target = config.targetDeviceId ?: return
+        if (!config.enabled) return
+        if (event == SwitchEvent.UserAcceptedSwitch && pending == null) return
+        if (event is SwitchEvent.AudioStarted &&
+            (event.category !in config.enabledCategories || pending != null)) return
+        val paired = connector.isPaired(target)
+        val status = DeviceStatus(paired, paired && connector.isActiveOutput(target), pending != null)
+        val action = SwitchEngine.decide(event, config, status)
+        if (event == SwitchEvent.UserAcceptedSwitch) reset()
+        when (action) {
             SwitchAction.None -> Unit
-
             SwitchAction.Notify -> {
-                notificationPending = true
+                pending = config
                 notifier.showAsk()
             }
-
-            SwitchAction.Connect -> {
-                if (notificationPending) {
-                    notificationPending = false
-                    notifier.clearAsk()
-                }
-                if (target != null) connector.connect(target)
-            }
-        }
-
-        if (event is SwitchEvent.AudioStopped && notificationPending) {
-            notificationPending = false
-            notifier.clearAsk()
+            SwitchAction.Connect -> connector.connect(target)
         }
     }
 }

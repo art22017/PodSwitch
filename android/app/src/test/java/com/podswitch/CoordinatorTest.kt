@@ -147,7 +147,7 @@ class CoordinatorTest {
     }
 
     @Test
-    fun accept_whileUnpaired_afterPrompt_isNone_promptNotConsumed() {
+    fun accept_whileUnpaired_afterPrompt_clearsStalePrompt() {
         val connector = FakeConnector(paired = true)
         val notifier = FakeNotifier()
         val coordinator = Coordinator(FakeSettings(config(mode = Mode.ASK)), connector, notifier)
@@ -157,7 +157,7 @@ class CoordinatorTest {
         coordinator.handle(SwitchEvent.UserAcceptedSwitch)
 
         assertEquals(1, notifier.askShown)
-        assertEquals(0, notifier.askCleared)
+        assertEquals(1, notifier.askCleared)
         assertEquals(0, connector.connectCalls)
     }
 
@@ -183,6 +183,19 @@ class CoordinatorTest {
 
         coordinator.handle(SwitchEvent.AudioStarted(Category.MEDIA))
 
+        assertEquals(0, connector.connectCalls)
+    }
+
+    @Test fun stalePromptCannotSwitchAfterStopOrTargetChange() {
+        val settings = FakeSettings(config(mode = Mode.ASK))
+        val connector = FakeConnector()
+        val coordinator = Coordinator(settings, connector, FakeNotifier())
+        coordinator.handle(SwitchEvent.AudioStarted(Category.MEDIA))
+        coordinator.handle(SwitchEvent.AudioStopped)
+        coordinator.handle(SwitchEvent.UserAcceptedSwitch)
+        coordinator.handle(SwitchEvent.AudioStarted(Category.MEDIA))
+        settings.config = config(mode = Mode.ASK, targetId = "other")
+        coordinator.handle(SwitchEvent.UserAcceptedSwitch)
         assertEquals(0, connector.connectCalls)
     }
 }

@@ -10,14 +10,9 @@
 /brand/concepts/
 /brand/*.py
 
-# ─── Swift / SwiftPM (macOS) ────────────────────────────────────────
-macos/.build/
-macos/build/
-*.xcodeproj
-*.xcworkspace
-
 # ─── Android / Gradle ───────────────────────────────────────────────
 android/.gradle/
+windows/build/
 android/build/
 android/app/build/
 android/local.properties
@@ -29,7 +24,7 @@ android/captures/
 # ─── Release artifacts (attached to GitHub Releases, not committed) ─
 *.apk
 *.aab
-*.dmg
+pair.key
 
 # ─── Signing secrets — NEVER commit these ───────────────────────────
 keystore.properties
@@ -39,8 +34,7 @@ keystore.properties
 # ─── Logs ───────────────────────────────────────────────────────────
 *.log
 
-# ─── .NET / C# (Windows app) ────────────────────────────────────────
+# ─── Windows build files ────────────────────────────────────────
 [Bb]in/
 [Oo]bj/
 *.user
-

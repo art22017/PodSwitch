@@ -1,165 +1,147 @@
 package com.podswitch.platform
 
 import android.Manifest
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothProfile
+import android.annotation.SuppressLint
+import android.bluetooth.*
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import androidx.annotation.RequiresPermission
+import android.util.Log
 import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
 import com.podswitch.core.BluetoothConnector
 
-/** Real [BluetoothConnector] backed by the A2DP profile proxy. */
+fun Context.hasBluetooth() = ContextCompat.checkSelfPermission(
+    this, Manifest.permission.BLUETOOTH_CONNECT
+) == PackageManager.PERMISSION_GRANTED
+
+@SuppressLint("MissingPermission")
 class AndroidBluetoothConnector(
     private val context: Context,
-) : BluetoothConnector {
+    private val report: (String?) -> Unit,
+) : BluetoothConnector, BluetoothProfile.ServiceListener {
+    private val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private val handler = Handler(Looper.getMainLooper())
+    private var profile: BluetoothProfile? = null
+    private var headset: BluetoothProfile? = null
+    private var released = false
+    private var waiting: String? = null
+    private var attempts = 0
+    private val timeout = Runnable { attempt() }
 
-    private val adapter: BluetoothAdapter? =
-        (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
-
-    @Volatile
-    private var a2dpProxy: BluetoothProfile? = null
-
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    private val serviceListener = object : BluetoothProfile.ServiceListener {
-        override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-            if (profile == BluetoothProfile.A2DP) a2dpProxy = proxy
+    override fun onServiceConnected(type: Int, proxy: BluetoothProfile) {
+        if (released) {
+            runCatching { adapter?.closeProfileProxy(type, proxy) }
+            return
         }
-
-        override fun onServiceDisconnected(profile: Int) {
-            if (profile == BluetoothProfile.A2DP) a2dpProxy = null
+        if (type == BluetoothProfile.HEADSET) {
+            headset = proxy
+            return
         }
+        profile = proxy
+        if (waiting != null) attempt()
     }
 
-    /** Acquire the A2DP proxy. Call once when the service starts. */
+    override fun onServiceDisconnected(type: Int) {
+        if (type == BluetoothProfile.HEADSET) headset = null else profile = null
+    }
+
     fun acquireProxy() {
-        try {
-            adapter?.getProfileProxy(context, serviceListener, BluetoothProfile.A2DP)
-        } catch (_: Throwable) {
-        }
+        runCatching { adapter?.getProfileProxy(context, this, BluetoothProfile.HEADSET) }
+        runCatching { adapter?.getProfileProxy(context, this, BluetoothProfile.A2DP) }
     }
 
-    /** Release the A2DP proxy. Call when the service stops. */
     fun releaseProxy() {
-        val proxy = a2dpProxy ?: return
-        try {
-            adapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy)
-        } catch (_: Throwable) {
-        } finally {
-            a2dpProxy = null
+        released = true
+        headset?.let { runCatching { adapter?.closeProfileProxy(BluetoothProfile.HEADSET, it) } }
+        headset = null
+        cancel()
+        profile?.let { runCatching { adapter?.closeProfileProxy(BluetoothProfile.A2DP, it) } }
+        profile = null
+    }
+
+    private fun device(id: String) = runCatching { adapter?.getRemoteDevice(id) }.getOrNull()
+
+    override fun isPaired(targetDeviceId: String) = runCatching {
+        context.hasBluetooth() && device(targetDeviceId)?.bondState == BluetoothDevice.BOND_BONDED
+    }.getOrDefault(false)
+
+    private fun state(id: String) = runCatching {
+        device(id)?.let { profile?.getConnectionState(it) }
+    }.getOrNull()
+
+    override fun isActiveOutput(targetDeviceId: String) =
+        state(targetDeviceId) == BluetoothProfile.STATE_CONNECTED
+
+    val connecting get() = waiting != null
+
+    fun linked(id: String): Boolean = runCatching {
+        val target = device(id) ?: return false
+        listOfNotNull(profile, headset).any {
+            it.getConnectionState(target) != BluetoothProfile.STATE_DISCONNECTED
+        }
+    }.getOrDefault(true)
+
+    fun disconnect(id: String): Boolean {
+        val target = device(id) ?: return false
+        var accepted = false
+        for (proxy in listOfNotNull(headset, profile)) {
+            if (runCatching {
+                    proxy.getConnectionState(target) == BluetoothProfile.STATE_CONNECTED &&
+                        proxy.javaClass.getMethod("disconnect", BluetoothDevice::class.java)
+                            .invoke(proxy, target) == true
+                }.getOrDefault(false)) accepted = true
+        }
+        return accepted
+    }
+
+    fun disconnected(id: String) {
+        if (waiting == id && attempts == 1 && state(id) == BluetoothProfile.STATE_DISCONNECTED) {
+            handler.removeCallbacks(timeout)
+            handler.postDelayed(timeout, 250)
         }
     }
 
-    /** A bonded audio device candidate for the UI picker. */
-    data class BondedDevice(val address: String, val name: String)
-
-    /** List bonded devices (name + address) for the configuration UI. Empty if no permission. */
-    fun bondedDevices(): List<BondedDevice> {
-        if (!hasConnectPermission()) return emptyList()
-        return try {
-            adapter?.bondedDevices.orEmpty().map {
-                BondedDevice(address = it.address, name = it.name ?: it.address)
-            }
-        } catch (_: Throwable) {
-            emptyList()
-        }
+    fun connected(id: String) {
+        if (waiting == id) cancel()
     }
 
-    override fun isPaired(targetDeviceId: String): Boolean {
-        if (!hasConnectPermission()) return false
-        return try {
-            findBondedDevice(targetDeviceId) != null
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    override fun isActiveOutput(targetDeviceId: String): Boolean {
-        if (!hasConnectPermission()) return false
-        val proxy = a2dpProxy ?: return false
-        val device = runCatching { findBondedDevice(targetDeviceId) }.getOrNull() ?: return false
-        return try {
-            proxy.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
-        } catch (_: Throwable) {
-            false
-        }
+    fun cancel(message: String? = null) {
+        handler.removeCallbacks(timeout)
+        waiting = null
+        attempts = 0
+        report(message)
     }
 
     override fun connect(targetDeviceId: String) {
-        if (!hasConnectPermission()) return
-        val proxy = a2dpProxy ?: return
-        val device = runCatching { findBondedDevice(targetDeviceId) }.getOrNull() ?: return
-        if (isReallyConnected(proxy, device)) return
-        startAttempt(proxy, device, attempt = 1)
+        if (released || waiting == targetDeviceId) return
+        cancel()
+        waiting = targetDeviceId
+        report("Connecting…")
+        if (profile != null) attempt() else handler.postDelayed(timeout, 3000)
     }
 
-    /** Run one connect attempt, then poll asynchronously; on timeout retry up to [MAX_ATTEMPTS]. */
-    private fun startAttempt(proxy: BluetoothProfile, device: BluetoothDevice, attempt: Int) {
-        invokeHiddenConnect(proxy, device)
-        pollForConnection(proxy, device, attempt, elapsedMs = 0)
-    }
-
-    private fun pollForConnection(
-        proxy: BluetoothProfile,
-        device: BluetoothDevice,
-        attempt: Int,
-        elapsedMs: Long,
-    ) {
-        mainHandler.postDelayed({
-            if (isReallyConnected(proxy, device)) {
-                return@postDelayed
+    // The A2DP broadcast completes the request. A single deadline covers missed broadcasts.
+    private fun attempt() {
+        handler.removeCallbacks(timeout)
+        val id = waiting ?: return
+        val proxy = profile ?: return cancel("Bluetooth unavailable")
+        val target = device(id) ?: return cancel("Check Bluetooth pairing")
+        val current = state(id)
+        if (current == BluetoothProfile.STATE_CONNECTED) return cancel()
+        if (attempts >= 2) return cancel("No response from headphones")
+        attempts++
+        if (current != BluetoothProfile.STATE_CONNECTING) {
+            val accepted = runCatching {
+                proxy.javaClass.getMethod("connect", BluetoothDevice::class.java)
+                    .invoke(proxy, target) as Boolean
+            }.getOrElse {
+                Log.w("PodSwitch", "A2DP unavailable", it)
+                return cancel("Open Bluetooth settings")
             }
-            val nextElapsed = elapsedMs + POLL_INTERVAL_MS
-            if (nextElapsed < CONNECT_TIMEOUT_MS) {
-                pollForConnection(proxy, device, attempt, nextElapsed)
-            } else if (attempt < MAX_ATTEMPTS) {
-                startAttempt(proxy, device, attempt + 1)
-            }
-        }, POLL_INTERVAL_MS)
-    }
-
-    /** True when the target is REALLY connected (A2DP state == STATE_CONNECTED). */
-    private fun isReallyConnected(proxy: BluetoothProfile, device: BluetoothDevice): Boolean {
-        return try {
-            proxy.getConnectionState(device) == BluetoothProfile.STATE_CONNECTED
-        } catch (_: Throwable) {
-            false
+            Log.i("PodSwitch", "A2DP request accepted=$accepted")
+            if (!accepted && attempts == 2) return cancel("Connection failed")
         }
-    }
-
-    /** Reflectively invoke the hidden `BluetoothA2dp.connect(BluetoothDevice): boolean`. */
-    private fun invokeHiddenConnect(proxy: BluetoothProfile, device: BluetoothDevice): Boolean {
-        return try {
-            val method = proxy.javaClass.getMethod("connect", BluetoothDevice::class.java)
-            val result = method.invoke(proxy, device)
-            (result as? Boolean) ?: true
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
-    private fun findBondedDevice(targetDeviceId: String): BluetoothDevice? {
-        val bonded = adapter?.bondedDevices ?: return null
-        return bonded.firstOrNull { it.address.equals(targetDeviceId, ignoreCase = true) }
-    }
-
-    /** True when BLUETOOTH_CONNECT is held; only a runtime concern on Android 12+ (S). */
-    private fun hasConnectPermission(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
-        return ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
-            PackageManager.PERMISSION_GRANTED
-    }
-
-    private companion object {
-        const val MAX_ATTEMPTS = 2
-        const val CONNECT_TIMEOUT_MS = 4_000L
-        const val POLL_INTERVAL_MS = 400L
+        handler.postDelayed(timeout, 7200)
     }
 }

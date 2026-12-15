@@ -6,7 +6,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.podswitch.core.Mode
 import com.podswitch.platform.AndroidSettingsStore
-import kotlinx.coroutines.runBlocking
+
 
 /**
  * Quick Settings tile that toggles the switch mode (STEAL/ASK) from the notification shade.
@@ -23,7 +23,7 @@ class ModeTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val next = if (store.currentConfig().mode == Mode.STEAL) Mode.ASK else Mode.STEAL
-        runBlocking { store.setMode(next) }
+        store.setMode(next)
         render(next)
     }
 

@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import com.podswitch.R
+import com.podswitch.ui.ConfigActivity
 import com.podswitch.SwitchAcceptReceiver
 import com.podswitch.core.NotificationPresenter
 
@@ -32,8 +33,10 @@ class AndroidNotificationPresenter(
         val ask = NotificationChannel(
             CHANNEL_ASK,
             context.getString(R.string.channel_ask_name),
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply { description = context.getString(R.string.channel_ask_desc) }
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply { description = context.getString(R.string.channel_ask_desc)
+            setSound(null, null)
+        }
 
         manager.createNotificationChannels(listOf(service, ask))
     }
@@ -43,7 +46,8 @@ class AndroidNotificationPresenter(
         Notification.Builder(context, CHANNEL_SERVICE)
             .setContentTitle(context.getString(R.string.ongoing_title))
             .setContentText(context.getString(R.string.ongoing_text))
-            .setSmallIcon(android.R.drawable.stat_sys_headset)
+            .setSmallIcon(R.drawable.ic_qs_podswitch)
+            .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, ConfigActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .setOngoing(true)
             .build()
 
@@ -67,7 +71,8 @@ class AndroidNotificationPresenter(
         val notification = Notification.Builder(context, CHANNEL_ASK)
             .setContentTitle(context.getString(R.string.ask_title))
             .setContentText(context.getString(R.string.ask_text))
-            .setSmallIcon(android.R.drawable.stat_sys_headset)
+            .setSmallIcon(R.drawable.ic_qs_podswitch)
+            .setContentIntent(pending)
             .setAutoCancel(true)
             .addAction(action)
             .build()

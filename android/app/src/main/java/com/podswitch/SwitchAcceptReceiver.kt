@@ -14,7 +14,7 @@ class SwitchAcceptReceiver : BroadcastReceiver() {
         val serviceIntent = Intent(context, SwitchService::class.java).apply {
             action = SwitchService.ACTION_ACCEPT
         }
-        ContextCompat.startForegroundService(context, serviceIntent)
+        if (SwitchService.running.value) runCatching { context.startService(serviceIntent) }
     }
 
     companion object {
