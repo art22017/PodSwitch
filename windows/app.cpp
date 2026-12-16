@@ -70,6 +70,21 @@ struct App {
         devices->GetDefaultAudioEndpoint(eCapture,eCommunications,&device);
         microphone.attach(device.Get());
     }
+    bool useMic=read(L"UseMic",1)!=0;
+    wstring selectedInput;
+    void syncInput() {
+        // HFP can appear after stereo. Respect manual changes until the next connection.
+        if (!policy.enabled || !useMic || !target.connected || release) {
+            selectedInput.clear();
+            return;
+        }
+        if (!target.active) return;
+        auto input=target.voiceInput(devices.Get());
+        if (input==selectedInput) return;
+        selectedInput=input;
+        if (!input.empty() && FAILED(Target::routeInput(devices.Get(),input)))
+            error=L"Check microphone in Sound settings";
+    }
     bool micBusy() const { return microphone.active(true); }
     radio::Link link;
     NOTIFYICONDATA icon{sizeof(icon)};
@@ -157,6 +172,7 @@ struct App {
         tray();
         if (!autostart(startup)) error=L"Could not update login settings";
         listen();
+        syncInput();
         policy.playing=monitor.active();
         return true;
     }
@@ -215,7 +231,7 @@ struct App {
         if (!policy.connecting || !target.connected) return;
         auto hr=Target::route(devices.Get(),target.id);
         target.update(devices.Get());
-        if (target.active) finish();
+        if (target.active) { finish(); syncInput(); }
         else if (FAILED(hr)) finish(L"Select headphones in Sound settings");
         else SetTimer(hwnd,Verify,650,nullptr);
     }
@@ -356,6 +372,7 @@ struct App {
             SetTimer(hwnd,CheckProfiles,380,nullptr);
         if (policy.connecting && target.connected) route();
         if (target.active) { clearAsk(); error.clear(); }
+        syncInput();
         evaluate();
         update();
     }
@@ -421,6 +438,7 @@ struct App {
             policy.enabled=!policy.enabled;
             save(L"Enabled",policy.enabled);
             listen();
+            syncInput();
             break;
         case Auto: case Ask:
             clearAsk();
@@ -431,6 +449,11 @@ struct App {
             panel.guard=!panel.guard;
             save(L"Guard",panel.guard);
             guard();
+            break;
+        case 101:
+            useMic=!useMic;
+            save(L"UseMic",useMic);
+            syncInput();
             break;
         case Warm:
             panel.warm=!panel.warm;
@@ -450,6 +473,7 @@ struct App {
         AppendMenu(menu,MF_STRING,Connect,L"Connect");
         AppendMenu(menu,MF_STRING|(policy.enabled?MF_CHECKED:0),Enable,L"Auto-switch");
         AppendMenu(menu,MF_STRING|(panel.guard?MF_CHECKED:0),Guard,L"Mute laptop speakers");
+        AppendMenu(menu,MF_STRING|(useMic?MF_CHECKED:0),101,L"Use headset microphone");
         AppendMenu(menu,MF_SEPARATOR,0,nullptr);
         AppendMenu(menu,MF_STRING,Quit,L"Quit");
         POINT p{};

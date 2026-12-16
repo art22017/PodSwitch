@@ -23,7 +23,7 @@ The setup script transfers a random shared key over USB using ADB run-as. This p
 
 ## Controls
 
-- **Windows** starts at login. Left-click the tray icon for settings. Close or minimize to hide. Right-click for quick actions and Quit. Disable Start at login before removing the executable.
+- **Windows** starts at login. Left-click the tray icon for settings. Close or minimize to hide. Right-click for quick actions and Quit. Disable Start at login before removing the executable. The tray option **Use headset microphone** selects the matching hands-free input once per connection when auto-switch is enabled. Disable it before choosing another default input to keep that choice on future connections. Apps with an explicit input override may ignore system defaults.
 - **Android** uses a foreground service with an ongoing notification. It restarts after boot and package updates when enabled. Check App info → Battery if Samsung suspends it. Force-stop requires a manual relaunch.
 - **Automatic** reacts to playback. **Ask first** waits for notification confirmation. With notifications disabled, Android shows **Manual** instead of **Ask first**. In the Quick Settings editor, add **Connect audio** to request the headphones on this phone and **PodSwitch** to toggle modes. Connect audio also starts the background service if needed. Android still requires a foreground service notification internally. Call routing remains under system control.
 

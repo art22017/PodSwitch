@@ -69,10 +69,10 @@ inline GUID containerOf(IMMDevice* device) {
     PropVariantClear(&value);
     return result;
 }
-inline ComPtr<IMMDevice> handsFree(IMMDeviceEnumerator* devices,IMMDevice* stereo) {
+inline ComPtr<IMMDevice> handsFree(IMMDeviceEnumerator* devices,IMMDevice* stereo, wstring* input=nullptr) {
     auto container=containerOf(stereo);
     ComPtr<IMMDeviceCollection> list;
-    if (container==GUID_NULL || FAILED(devices->EnumAudioEndpoints(eAll,DEVICE_STATE_ACTIVE,&list))) return {};
+    if (container==GUID_NULL || FAILED(devices->EnumAudioEndpoints(input ? eCapture : eAll,DEVICE_STATE_ACTIVE,&list))) return {};
     UINT n=0;
     list->GetCount(&n);
     for (UINT i=0;i<n;i++) {
@@ -80,7 +80,10 @@ inline ComPtr<IMMDevice> handsFree(IMMDeviceEnumerator* devices,IMMDevice* stere
         if (FAILED(list->Item(i,&other)) || idOf(other.Get())==idOf(stereo) ||
             containerOf(other.Get())!=container) continue;
         auto adapter=adapterOf(devices,other.Get());
-        if (adapter && property(adapter.Get(),PKEY_Device_InstanceId).starts_with(L"BTHHFENUM")) return adapter;
+        if (adapter && property(adapter.Get(),PKEY_Device_InstanceId).starts_with(L"BTHHFENUM")) {
+            if (input) *input=idOf(other.Get());
+            return adapter;
+        }
     }
     return {};
 }

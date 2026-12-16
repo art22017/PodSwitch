@@ -26,6 +26,7 @@ inline ComPtr<IMMDevice> currentOutput(IMMDeviceEnumerator* devices) {
 }
 
 struct Target {
+    static constexpr CLSID client{0x870af99c,0x171d,0x4f9e,{0xaf,0x0d,0xe6,0x3d,0xf4,0x0c,0x2b,0xc9}};
     wstring address, id, name = L"AirPods Pro";
     bool connected = false, active = false, headset = false;
 
@@ -65,13 +66,35 @@ struct Target {
         active = connected && idOf(currentOutput(devices).Get()) == id;
     }
 
+    wstring voiceInput(IMMDeviceEnumerator* devices) const {
+        ComPtr<IMMDevice> stereo;
+        wstring input;
+        if (active && SUCCEEDED(devices->GetDevice(id.c_str(),&stereo)))
+            handsFree(devices,stereo.Get(),&input);
+        return input;
+    }
+
+    static HRESULT routeInput(IMMDeviceEnumerator* devices, const wstring& input) {
+        ComPtr<PolicyConfig> policy;
+        for (auto role : {eCommunications,eConsole,eMultimedia}) {
+            ComPtr<IMMDevice> current;
+            devices->GetDefaultAudioEndpoint(eCapture,role,&current);
+            if (idOf(current.Get())==input) continue;
+            if (!policy) {
+                auto hr=CoCreateInstance(client,nullptr,CLSCTX_ALL,IID_PPV_ARGS(&policy));
+                if (FAILED(hr)) return hr;
+            }
+            auto hr=policy->SetDefaultEndpoint(input.c_str(),role);
+            if (FAILED(hr)) return hr;
+        }
+        return S_OK;
+    }
+
     static HRESULT route(IMMDeviceEnumerator* devices, const wstring& id) {
         if (idOf(currentOutput(devices).Get()) == id) return S_OK;
         ComPtr<PolicyConfig> policy;
-        constexpr CLSID client{0x870af99c,0x171d,0x4f9e,{0xaf,0x0d,0xe6,0x3d,0xf4,0x0c,0x2b,0xc9}};
         auto hr = CoCreateInstance(client,nullptr,CLSCTX_ALL,IID_PPV_ARGS(&policy));
         if (FAILED(hr)) return hr;
-        // Leave the communications role and the user's microphone untouched.
         policy->SetDefaultEndpoint(id.c_str(),eConsole);
         return policy->SetDefaultEndpoint(id.c_str(),eMultimedia);
     }
