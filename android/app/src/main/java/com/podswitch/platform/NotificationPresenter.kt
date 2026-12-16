@@ -52,6 +52,7 @@ class AndroidNotificationPresenter(
             .build()
 
     override fun showAsk() {
+        if (!manager.areNotificationsEnabled()) return
         val acceptIntent = Intent(context, SwitchAcceptReceiver::class.java).apply {
             action = SwitchAcceptReceiver.ACTION_ACCEPT
         }

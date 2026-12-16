@@ -17,7 +17,7 @@ Push-Location android
 Pop-Location
 ```
 
-Install the debug APK under android/app/build/outputs/apk/debug. With the phone attached over an authorized USB debugging connection, run `./pair.ps1`. It selects a unique paired AirPods Pro by default. For other headphones use `./pair.ps1 -Address AA:BB:CC:DD:EE:FF`. Grant Nearby devices and Notifications on Android. Copy windows/build/Release/PodSwitch.exe to the PodSwitch folder under LocalAppData and launch it there. Quit both apps before changing devices.
+Install the debug APK under android/app/build/outputs/apk/debug. With the phone attached over an authorized USB debugging connection, run `./pair.ps1`. It selects a unique paired AirPods Pro by default. For other headphones use `./pair.ps1 -Address AA:BB:CC:DD:EE:FF`. Grant Nearby devices on Android. Notifications are optional. Copy windows/build/Release/PodSwitch.exe to the PodSwitch folder under LocalAppData and launch it there. Quit both apps before changing devices.
 
 The setup script transfers a random shared key over USB using ADB run-as. This personal setup needs a debuggable APK. Keep the Windows user profile, app data and ADB host private. No address or key is built into either binary.
 
@@ -25,7 +25,7 @@ The setup script transfers a random shared key over USB using ADB run-as. This p
 
 - **Windows** starts at login. Left-click the tray icon for settings. Close or minimize to hide. Right-click for quick actions and Quit. Disable Start at login before removing the executable.
 - **Android** uses a foreground service with an ongoing notification. It restarts after boot and package updates when enabled. Check App info → Battery if Samsung suspends it. Force-stop requires a manual relaunch.
-- **Automatic** reacts to playback. **Ask first** waits for notification confirmation. Android offers a quick settings tile and optional call and notification triggers. Call routing remains under system control.
+- **Automatic** reacts to playback. **Ask first** waits for notification confirmation. With notifications disabled, Android shows **Manual** instead of **Ask first**. In the Quick Settings editor, add **Connect audio** to request the headphones on this phone and **PodSwitch** to toggle modes. Connect audio also starts the background service if needed. Android still requires a foreground service notification internally. Call routing remains under system control.
 
 ## Speaker protection
 

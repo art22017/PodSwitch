@@ -74,7 +74,7 @@ fun ConfigScreen(
                             .background(if (selected) colors.surface else Color.Transparent)
                             .selectable(selected, role = Role.RadioButton) { onMode(mode) },
                             contentAlignment = Alignment.Center) {
-                            Text(if (mode == Mode.STEAL) "Automatic" else "Ask first",
+                            Text(if (mode == Mode.STEAL) "Automatic" else if (notifications) "Ask first" else "Manual",
                                 fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                         }
                     }
@@ -83,7 +83,7 @@ fun ConfigScreen(
         }
         if (config.enabled && !running) Text("Service stopped", color = colors.error)
         if (!notifications && config.mode == Mode.ASK)
-            TextButton(onClick = onDetails) { Text("Allow switch notifications") }
+            Text("Use Connect audio in Quick Settings.", color = colors.onSurfaceVariant)
         Surface(Modifier.fillMaxWidth().padding(top = 12.dp), shape = RoundedCornerShape(20.dp)) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 3.dp)) {
                 Toggle("Mute speaker media", guard, { onFeature("guard", it) }, config.enabled)
